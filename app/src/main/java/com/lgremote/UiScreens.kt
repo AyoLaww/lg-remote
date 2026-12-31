@@ -132,14 +132,19 @@ fun AppRoot(app: LgTvApplication) {
         if (screen == "connecting" && initialProfile != null) {
             val ok = app.controller.connect(initialProfile)
             if (ok) screen = "mode"
-            else if (initialProfile.clientKey.isNullOrBlank()) screen = "find"
+            else screen = "find"
         }
     }
 
     if (screen == "find") {
         FindTvScreen(app, initialProfile,
             onSelected = { tv ->
-                val selected = TvProfile(UUID.randomUUID().toString(), tv.name, tv.ip)
+                val selected = TvProfile(
+                    UUID.randomUUID().toString(),
+                    tv.name,
+                    tv.ip,
+                    uuid = tv.uuid
+                )
                 app.tvProfiles.save(selected)
                 screen = "pairing"
                 scope.launch {
@@ -147,7 +152,31 @@ fun AppRoot(app: LgTvApplication) {
                     screen = if (ok) "mode" else "find"
                 }
             },
-            onManual = { manualDialog = true })
+            onManual = { manualDialog = true },
+            onUseSaved = { tv ->
+                val saved = app.tvProfiles.active()
+                if (saved != null) {
+                    val selected = saved.copy(
+                        ip = tv.ip,
+                        name = tv.name,
+                        uuid = tv.uuid ?: saved.uuid,
+                        autoConnect = true
+                    )
+                    app.tvProfiles.save(selected)
+                    screen = "connecting"
+                    scope.launch {
+                        val ok = app.controller.connect(selected)
+                        screen = if (ok) "mode" else "find"
+                    }
+                }
+            },
+            onRetrySaved = { saved ->
+                screen = "connecting"
+                scope.launch {
+                    val ok = app.controller.connect(saved)
+                    screen = if (ok) "mode" else "find"
+                }
+            })
     } else if (screen == "pairing") {
         PairingScreen(connectionState) { pin ->
             scope.launch { app.controller.submitPairingPin(pin) }
@@ -241,15 +270,24 @@ fun PairingScreen(state: ConnectionState, onSubmitPin: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FindTvScreen(app: LgTvApplication, saved: TvProfile?, onSelected: (DiscoveredTv) -> Unit, onManual: () -> Unit) {
+fun FindTvScreen(
+    app: LgTvApplication,
+    saved: TvProfile?,
+    onSelected: (DiscoveredTv) -> Unit,
+    onManual: () -> Unit,
+    onUseSaved: (DiscoveredTv) -> Unit,
+    onRetrySaved: (TvProfile) -> Unit
+) {
     val context = LocalContext.current
     val discovered = remember { mutableStateListOf<DiscoveredTv>() }
     var scanning by remember { mutableStateOf(true) }
     var refresh by remember { mutableStateOf(0) }
+    var savedProfile by remember(saved) { mutableStateOf(saved) }
 
     LaunchedEffect(refresh) {
         discovered.clear()
         scanning = true
+        savedProfile = app.tvProfiles.active()
         SsdpDiscovery(context).discover(4000).collect { tv ->
             if (discovered.none { it.ip == tv.ip }) discovered.add(tv)
         }
@@ -262,19 +300,19 @@ fun FindTvScreen(app: LgTvApplication, saved: TvProfile?, onSelected: (Discovere
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (saved != null) {
+            if (savedProfile != null) {
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Saved TV")
-                                Text(saved.name)
-                                Text(saved.ip)
+                                Text(savedProfile!!.name)
+                                Text(savedProfile!!.ip)
                             }
                             TextButton(onClick = {
-                                val reenabled = saved.copy(autoConnect = true)
+                                val reenabled = savedProfile!!.copy(autoConnect = true)
                                 app.tvProfiles.save(reenabled)
-                                onSelected(DiscoveredTv(saved.name, saved.ip))
+                                onRetrySaved(reenabled)
                             }) { Text("Retry") }
                         }
                     }
@@ -293,7 +331,12 @@ fun FindTvScreen(app: LgTvApplication, saved: TvProfile?, onSelected: (Discovere
                             Text(tv.name)
                             Text(tv.ip)
                         }
-                        TextButton(onClick = { onSelected(tv) }) { Text("Pair") }
+                        Column(horizontalAlignment = Alignment.End) {
+                            TextButton(onClick = { onSelected(tv) }) { Text("Pair") }
+                            if (savedProfile != null) {
+                                TextButton(onClick = { onUseSaved(tv) }) { Text("Use saved") }
+                            }
+                        }
                     }
                 }
             }

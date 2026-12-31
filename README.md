@@ -33,3 +33,7 @@ The sound icon reads the TV's current mute status and toggles between mute and u
 ## Real-TV verification
 
 Mute-state responses and scroll direction should still be verified on the LG UN7340PVC. Record the firmware's accepted protocol, register manifest, launch-point IDs, pointer button names, MAC-address source, and WoL behaviour here while testing.
+
+## Startup recovery
+
+If a saved TV cannot be reached at startup, the app exits the Connecting screen and opens the saved-TV recovery screen. Retry uses the saved pairing key, refreshes the TV IP through SSDP when possible, and uses Wake-on-LAN when a MAC address has been saved. If the TV IP changed and multiple TVs are found, choose the correct TV from the discovery list and tap **Use saved** to reuse the existing pairing key.
