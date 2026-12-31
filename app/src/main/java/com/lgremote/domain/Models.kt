@@ -8,6 +8,7 @@ data class TvProfile(
     val name: String,
     val ip: String,
     val mac: String? = null,
+    val uuid: String? = null,
     val clientKey: String? = null,
     val secure: Boolean = true,
     val autoConnect: Boolean = true,

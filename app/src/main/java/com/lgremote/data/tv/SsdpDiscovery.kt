@@ -14,7 +14,7 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.util.Locale
 
-data class DiscoveredTv(val name: String, val ip: String)
+data class DiscoveredTv(val name: String, val ip: String, val uuid: String? = null)
 
 class SsdpDiscovery(private val context: Context) {
     fun discover(durationMs: Long = 4000): Flow<DiscoveredTv> = flow {
@@ -65,8 +65,14 @@ class SsdpDiscovery(private val context: Context) {
                         val location = headers["location"].orEmpty()
                         if ((server + usn + location).lowercase(Locale.US).contains("lg") ||
                             (server + usn).lowercase(Locale.US).contains("webos")) {
-                            if (seen.add(ip)) emit(DiscoveredTv(headers["friendlyname"]
-                                ?.takeIf { it.isNotBlank() } ?: "LG webOS TV", ip))
+                            val uuid = usn.substringAfter("uuid:", "")
+                                .substringBefore("::")
+                                .takeIf { it.isNotBlank() }
+                            if (seen.add(ip)) emit(DiscoveredTv(
+                                headers["friendlyname"]?.takeIf { it.isNotBlank() } ?: "LG webOS TV",
+                                ip,
+                                uuid
+                            ))
                         }
                     } catch (_: java.net.SocketTimeoutException) {}
                 }

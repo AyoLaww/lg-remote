@@ -1,5 +1,6 @@
 package com.lgremote.data.tv
 
+import android.content.Context
 import com.lgremote.data.storage.TvProfileRepository
 import com.lgremote.domain.ConnectionState
 import com.lgremote.domain.LaunchPoint
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 
 class LgTvController(
+    private val context: Context,
     private val profileRepository: TvProfileRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -34,6 +36,13 @@ class LgTvController(
     private var reconnectJob: Job? = null
 
     suspend fun connect(profile: TvProfile): Boolean {
+        val alreadyConnected = main?.connectionState?.value == ConnectionState.Connected &&
+            activeProfile?.let {
+                it.id == profile.id && it.ip == profile.ip &&
+                    it.clientKey == profile.clientKey && it.secure == profile.secure
+            } == true
+        if (alreadyConnected) return true
+
         reconnectJob?.cancel()
         activeProfile = profile
         val connected = establish(profile)
@@ -80,6 +89,12 @@ class LgTvController(
         }
 
         if (!connected) {
+            val refreshed = refreshIpFromDiscovery(profile)
+            if (refreshed != null && refreshed.ip != profile.ip) {
+                activeProfile = refreshed
+                profileRepository.save(refreshed)
+                return establish(refreshed)
+            }
             val failure = client.connectionState.value
             client.close()
             if (main === client) main = null
@@ -97,6 +112,19 @@ class LgTvController(
         profileRepository.save(updatedProfile)
         observeConnection(client)
         return true
+    }
+
+    private suspend fun refreshIpFromDiscovery(profile: TvProfile): TvProfile? {
+        val discovered = mutableListOf<DiscoveredTv>()
+        SsdpDiscovery(context).discover(3500).collect { discovered.add(it) }
+        val match = discovered.firstOrNull { tv ->
+            profile.uuid != null && tv.uuid.equals(profile.uuid, ignoreCase = true)
+        } ?: discovered.firstOrNull { tv ->
+            tv.name.equals(profile.name, ignoreCase = true)
+        } ?: discovered.singleOrNull()
+        return match?.takeIf { it.ip != profile.ip }?.let {
+            profile.copy(ip = it.ip, name = it.name, uuid = it.uuid ?: profile.uuid)
+        }
     }
 
     private fun observeConnection(client: SsapClient) {
@@ -130,6 +158,7 @@ class LgTvController(
                 val latestProfile = activeProfile ?: break
                 if (!latestProfile.autoConnect || latestProfile.clientKey.isNullOrBlank()) break
                 if (main?.connectionState?.value == ConnectionState.Connected) break
+                wake(latestProfile)
                 if (establish(latestProfile)) break
                 waitMs = (waitMs * 2).coerceAtMost(30_000L)
             }
